@@ -216,17 +216,22 @@ services:
           echo "Permissions already initialized. Exiting."
           exit 0
         fi
-        echo "Initializing permissions for /app/api/storage"
+        echo "Initializing permissions for /app/api/storage and /app/logs"
         chown -R 1001:1001 /app/api/storage && touch "$${FLAG_FILE}"
+        mkdir -p /app/logs && chown -R 1001:1001 /app/logs
         echo "Permissions initialized. Exiting."
     volumes:
       - ./volumes/app/storage:/app/api/storage
+      - ./volumes/app/logs:/app/logs
     restart: "no"
 
   # API service
   api:
     <<: *shared-api-worker-config
-    image: langgenius/dify-api:1.14.2
+    build:
+      context: /root/dify
+      dockerfile: api/Dockerfile
+    image: dify-api:local
     environment:
       MODE: api
       SENTRY_DSN: ${API_SENTRY_DSN:-}
@@ -257,6 +262,7 @@ services:
     volumes:
       # Mount the storage directory to the container, for storing user files.
       - ./volumes/app/storage:/app/api/storage
+      - ./volumes/app/logs:/app/logs
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
       interval: 30s
@@ -266,15 +272,20 @@ services:
     networks:
       - ssrf_proxy_network
       - default
+      - new-api-network
 
   # WebSocket service for workflow collaboration.
   api_websocket:
     <<: *shared-api-worker-config
-    image: langgenius/dify-api:1.14.2
+    build:
+      context: /root/dify
+      dockerfile: api/Dockerfile
+    image: dify-api:local
     profiles:
       - collaboration
     environment:
       MODE: api
+      MIGRATION_ENABLED: "false"
       SERVER_WORKER_AMOUNT: 1
       SERVER_WORKER_CLASS: ${API_WEBSOCKET_WORKER_CLASS:-geventwebsocket.gunicorn.workers.GeventWebSocketWorker}
       SERVER_WORKER_CONNECTIONS: ${API_WEBSOCKET_WORKER_CONNECTIONS:-1000}
@@ -291,12 +302,16 @@ services:
     networks:
       - ssrf_proxy_network
       - default
+      - new-api-network
 
   # worker service
   # The Celery worker for processing all queues (dataset, workflow, mail, etc.)
   worker:
     <<: *shared-worker-config
-    image: langgenius/dify-api:1.14.2
+    build:
+      context: /root/dify
+      dockerfile: api/Dockerfile
+    image: dify-api:local
     environment:
       MODE: worker
       SENTRY_DSN: ${API_SENTRY_DSN:-}
@@ -324,6 +339,7 @@ services:
     volumes:
       # Mount the storage directory to the container, for storing user files.
       - ./volumes/app/storage:/app/api/storage
+      - ./volumes/app/logs:/app/logs
     healthcheck:
       test: ["CMD-SHELL", "celery -A celery_healthcheck.celery inspect ping"]
       interval: ${COMPOSE_WORKER_HEALTHCHECK_INTERVAL:-30s}
@@ -334,12 +350,16 @@ services:
     networks:
       - ssrf_proxy_network
       - default
+      - new-api-network
 
   # worker_beat service
   # Celery beat for scheduling periodic tasks.
   worker_beat:
     <<: *shared-worker-beat-config
-    image: langgenius/dify-api:1.14.2
+    build:
+      context: /root/dify
+      dockerfile: api/Dockerfile
+    image: dify-api:local
     environment:
       MODE: beat
     depends_on:
@@ -369,10 +389,14 @@ services:
     networks:
       - ssrf_proxy_network
       - default
+      - new-api-network
 
   # Frontend web application.
   web:
-    image: langgenius/dify-web:1.14.2
+    build:
+      context: /root/dify
+      dockerfile: web/Dockerfile
+    image: dify-web:local
     restart: always
     env_file:
       - path: ./envs/core-services/web.env
@@ -543,6 +567,7 @@ services:
     networks:
       - ssrf_proxy_network
       - default
+      - new-api-network
     environment:
       DB_DATABASE: ${DB_PLUGIN_DATABASE:-dify_plugin}
       DB_SSL_MODE: ${DB_SSL_MODE:-disable}
@@ -1195,6 +1220,8 @@ networks:
   opensearch-net:
     driver: bridge
     internal: true
+  new-api-network:
+    external: true
 
 volumes:
   oradata:
